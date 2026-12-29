@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>請輸入密碼</title>
+<style>body{font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;background:#f4f5f7;color:#222}
+form{background:#fff;padding:2rem;border-radius:10px;border:1px solid #ddd;width:min(18rem,80vw)}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin-top:.7rem}#msg{min-height:1.5em;margin:.7rem 0 0;color:#b00020}</style></head>
+<body><form id="f"><label for="pw">請輸入密碼</label>
+<input id="pw" type="password" autocomplete="current-password" autofocus required>
+<button id="go">進入</button><p id="msg" role="status"></p></form>
+<script>
+const SALT = "f73c5102e4863251413e7ef98dac7570", ITER = 600000, enc = new TextEncoder(), $ = i => document.getElementById(i);
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+function saveKey(k) {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open("site-gate", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onerror = () => no(r.error);
+    r.onsuccess = () => { const t = r.result.transaction("kv", "readwrite"); t.objectStore("kv").put(k, "key");
+      t.oncomplete = () => { r.result.close(); ok(); }; t.onerror = () => no(t.error); };
+  });
+}
+$("f").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  $("msg").textContent = "檢查中…"; $("go").disabled = true;
+  try {
+    if (!("serviceWorker" in navigator)) throw new Error("此瀏覽器或無痕模式不支援，請改用一般視窗");
+    const base = await crypto.subtle.importKey("raw", enc.encode($("pw").value), "PBKDF2", false, ["deriveBits"]);
+    const key = hex(await crypto.subtle.deriveBits({name: "PBKDF2", hash: "SHA-256", salt: enc.encode(SALT), iterations: ITER}, base, 256));
+    const mac = await crypto.subtle.importKey("raw", enc.encode(key), {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+    const name = hex(await crypto.subtle.sign("HMAC", mac, enc.encode("__check__"))).slice(0, 40);
+    const r = await fetch("/enc/" + name, {cache: "no-store"});
+    if (r.status === 404) throw new Error("密碼錯誤");
+    if (!r.ok) throw new Error("連線失敗，請稍後再試");
+    await saveKey(key);
+    await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    location.reload();
+  } catch (e) { $("msg").textContent = e.message; $("go").disabled = false; }
+});
+</script></body></html>
